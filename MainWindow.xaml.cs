@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
@@ -77,11 +77,12 @@ public partial class MainWindow : Window
     private bool _flashOn = true;
     private bool _zeroAlerted;
 
-    private OutputWindow? _output;
-    private bool _outputIsFullScreen;
+    private OutputWindow? _projector;   // full-screen on the second display
+    private OutputWindow? _preview;     // windowed mirror on this screen
     private string _message = "";
     private AppSettings _settings = new();
     private Brush _normalBrush = Brushes.White;
+    private Brush _outBrush = Brushes.White;
 
     private static readonly string SessionsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -97,21 +98,16 @@ public partial class MainWindow : Window
         _displayDebounce.Tick += (s, e) => { _displayDebounce.Stop(); RefreshOutput(); };
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         PreviewKeyDown += Window_PreviewKeyDown;
+
         _settings = AppSettings.Load();
         _normalBrush = _settings.GetDigitBrush();
+        AppTheme.Apply(_settings.Theme);
+
         Loaded += (s, e) => RefreshOutput();
         Closed += (s, e) =>
         {
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-            CloseOutput();
-        };
-
-        MessageInput.ItemsSource = new[]
-        {
-            "Please wrap up",
-            "Time is almost up",
-            "Please be seated",
-            "Welcome"
+            CloseOutputs();
         };
 
         LoadSessions();
@@ -148,7 +144,7 @@ public partial class MainWindow : Window
         MessageStatus.Text = _message.Length == 0
             ? "Screen message: none"
             : $"Screen message: {_message}";
-        _output?.SetMessage(_message);
+        foreach (var o in Outputs()) o.SetMessage(_message);
     }
 
     private void ShowMessage_Click(object sender, RoutedEventArgs e) => SetMessage(MessageInput.Text);
@@ -312,11 +308,12 @@ public partial class MainWindow : Window
             _displayDebounce.Start();
         });
     }
+
     private void ApplyAppearance(AppSettings s)
     {
         _settings = s;
         _normalBrush = s.GetDigitBrush();
-        _output?.ApplyAppearance(s.FontFamily, s.GetBackgroundBrush());
+        foreach (var o in Outputs()) o.ApplyAppearance(s.FontFamily, s.GetBackgroundBrush());
         UpdateDisplay();
     }
 
@@ -334,57 +331,70 @@ public partial class MainWindow : Window
             ApplyAppearance(original);     // Cancel: back to how it was
         }
     }
+
+    // The projector window and the preview window both mirror the timer.
+    private System.Collections.Generic.IEnumerable<OutputWindow> Outputs()
+    {
+        if (_projector != null) yield return _projector;
+        if (_preview != null) yield return _preview;
+    }
+
     private OutputWindow CreateOutput()
     {
         var win = new OutputWindow();
-        win.SetDisplay(TimeText.Text, TimeText.Foreground, TimeText.Opacity);
+        win.SetDisplay(TimeText.Text, _outBrush, TimeText.Opacity);
         win.SetMessage(_message);
         win.ApplyAppearance(_settings.FontFamily, _settings.GetBackgroundBrush());
         win.Closed += (s, e) =>
         {
-            if (ReferenceEquals(_output, s))
-            {
-                _output = null;
-                _outputIsFullScreen = false;
-            }
+            if (ReferenceEquals(_projector, s)) _projector = null;
+            if (ReferenceEquals(_preview, s)) _preview = null;
         };
         return win;
     }
 
-    private void CloseOutput()
+    private void CloseProjector()
     {
-        var win = _output;
-        _output = null;
-        _outputIsFullScreen = false;
+        var win = _projector;
+        _projector = null;
         win?.Close();
+    }
+
+    private void ClosePreview()
+    {
+        var win = _preview;
+        _preview = null;
+        win?.Close();
+    }
+
+    private void CloseOutputs()
+    {
+        CloseProjector();
+        ClosePreview();
     }
 
     private void RefreshOutput()
     {
         var secondary = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => !s.Primary);
+        CloseProjector();
         if (secondary != null)
         {
-            CloseOutput();
-            _output = CreateOutput();
-            _output.ShowFullScreenOn(secondary, VisualTreeHelper.GetDpi(this).DpiScaleX);
-            _outputIsFullScreen = true;
-        }
-        else if (_outputIsFullScreen)
-        {
-            CloseOutput();
+            _projector = CreateOutput();
+            _projector.ShowFullScreenOn(secondary, VisualTreeHelper.GetDpi(this).DpiScaleX);
         }
     }
 
+    // Preview is a windowed copy of the projector screen. It works with or without
+    // a projector connected, and clicking it again closes it.
     private void Preview_Click(object sender, RoutedEventArgs e)
     {
-        if (_outputIsFullScreen) return;
-        if (_output != null)
+        if (_preview != null)
         {
-            CloseOutput();
+            ClosePreview();
             return;
         }
-        _output = CreateOutput();
-        _output.ShowPreview();
+        _preview = CreateOutput();
+        _preview.ShowPreview();
     }
 
     // ---------- Timer logic ----------
@@ -493,19 +503,58 @@ public partial class MainWindow : Window
             text = $"{secs / 60:00}:{secs % 60:00}";
         }
 
+        // Warning colours once a session has started.
         bool started = _running || _remaining < _total;
-        Brush color = _normalBrush;
+        string? stateKey = null;      // control window (follows the app theme)
+        Brush? stateBrush = null;     // projector (always bright)
         if (started)
         {
-            if (_remaining.TotalSeconds <= RedAtSeconds) color = RedBrush;
-            else if (_remaining.TotalSeconds <= AmberAtSeconds) color = AmberBrush;
+            if (_remaining.TotalSeconds <= RedAtSeconds)
+            {
+                stateKey = "Danger";
+                stateBrush = RedBrush;
+            }
+            else if (_remaining.TotalSeconds <= AmberAtSeconds)
+            {
+                stateKey = "Warn";
+                stateBrush = AmberBrush;
+            }
         }
 
         double opacity = _flashOn ? 1.0 : 0.15;
+        _outBrush = stateBrush ?? _normalBrush;
 
         TimeText.Text = text;
-        TimeText.Foreground = color;
+        TimeText.Foreground = AppTheme.Get(stateKey ?? "Text");
         TimeText.Opacity = opacity;
-        _output?.SetDisplay(text, color, opacity);
+        foreach (var o in Outputs()) o.SetDisplay(text, _outBrush, opacity);
+        UpdateProgress(stateKey);
+    }
+
+    private void UpdateProgress(string? stateKey)
+    {
+        double fraction = _total.TotalSeconds > 0
+            ? Math.Clamp(_remaining.TotalSeconds / _total.TotalSeconds, 0, 1)
+            : 0;
+        ProgressFill.Width = ProgressTrack.ActualWidth * fraction;
+        ProgressFill.Background = AppTheme.Get(stateKey ?? "Accent");
+    }
+
+    private void ProgressTrack_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateDisplay();
+
+    private void ThemeDot_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not string name) return;
+        _settings.Theme = name;
+        AppTheme.Apply(name);
+        _settings.Save();
+        UpdateDisplay();
+    }
+
+    private void QuickMessage_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button b || b.Content is not string text) return;
+        MessageInput.Text = text;
+        SetMessage(text);
     }
 }

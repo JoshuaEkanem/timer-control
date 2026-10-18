@@ -11,6 +11,7 @@ public class AppSettings
     public string FontFamily { get; set; } = "Consolas";
     public string Background { get; set; } = "Black";
     public string DigitColor { get; set; } = "White";
+    public string Theme { get; set; } = "Midnight";
 
     public static readonly string[] Fonts =
         { "Consolas", "Segoe UI", "Arial", "Calibri", "Verdana", "Georgia" };
@@ -39,7 +40,8 @@ public class AppSettings
     {
         FontFamily = FontFamily,
         Background = Background,
-        DigitColor = DigitColor
+        DigitColor = DigitColor,
+        Theme = Theme
     };
 
     public Brush GetBackgroundBrush() => BrushFrom(Backgrounds, Background);
