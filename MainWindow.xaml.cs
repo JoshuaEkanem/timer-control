@@ -1,12 +1,15 @@
 using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -90,6 +93,14 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<Session> _sessions = new();
     private Session? _active;
 
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private string _clockText = "";
+
+    private readonly BibleService _bible = new();
+    private string _version = "KJV";
+    private ScriptureResult? _lookedUp;   // what is in the scripture preview panel
+    private ScriptureResult? _shown;      // what is on the projector (null = timer only)
+
     public MainWindow()
     {
         InitializeComponent();
@@ -114,12 +125,26 @@ public partial class MainWindow : Window
         SessionList.ItemsSource = _sessions;
         if (_sessions.Count > 0) LoadSession(_sessions[0], false);
         UpdateDisplay();
+
+        _clockTimer.Tick += (s, e) => UpdateClock();
+        _clockTimer.Start();
+        UpdateClock();
+
+        ShowTab("Sessions");
+        UpdateVersionChips();
     }
 
     // ---------- Keyboard shortcuts ----------
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            BackToTimer();
+            e.Handled = true;
+            return;
+        }
+
         if (Keyboard.FocusedElement is TextBoxBase) return;      // typing in a text field
         if (Keyboard.Modifiers != ModifierKeys.None) return;
         if (e.Key is not (Key.Space or Key.N or Key.Up or Key.Down)) return;
@@ -134,6 +159,167 @@ public partial class MainWindow : Window
             case Key.Up: Adjust(TimeSpan.FromMinutes(1)); break;
             case Key.Down: Adjust(TimeSpan.FromMinutes(-1)); break;
         }
+    }
+
+    // ---------- Clock ----------
+
+    private void UpdateClock()
+    {
+        _clockText = DateTime.Now.ToString("h:mm tt", CultureInfo.InvariantCulture);
+        ClockText.Text = _clockText;
+        foreach (var o in Outputs()) o.SetClock(_clockText);
+    }
+
+    // ---------- Left panel tabs ----------
+
+    private void Tab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string tab) ShowTab(tab);
+    }
+
+    private void ShowTab(string tab)
+    {
+        bool scripture = tab == "Scripture";
+        SessionsPanel.Visibility = scripture ? Visibility.Collapsed : Visibility.Visible;
+        ScripturePanel.Visibility = scripture ? Visibility.Visible : Visibility.Collapsed;
+        Highlight(TabSessions, !scripture);
+        Highlight(TabScripture, scripture);
+        if (scripture) RefInput.Focus();
+    }
+
+    // Marks a tab or version button as selected, using the current theme's accent colour.
+    private static void Highlight(Button b, bool on)
+    {
+        if (on)
+        {
+            b.SetResourceReference(Control.BackgroundProperty, "Accent");
+            b.SetResourceReference(Control.BorderBrushProperty, "Accent");
+            b.SetResourceReference(Control.ForegroundProperty, "AccentText");
+        }
+        else
+        {
+            b.ClearValue(Control.BackgroundProperty);
+            b.ClearValue(Control.BorderBrushProperty);
+            b.ClearValue(Control.ForegroundProperty);
+        }
+    }
+
+    // ---------- Scripture ----------
+
+    private void Version_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement fe || fe.Tag is not string v) return;
+        _version = v;
+        UpdateVersionChips();
+        // Same passage in the new version. The projector is not changed until "Show on screen".
+        if (RefInput.Text.Trim().Length > 0) Lookup();
+    }
+
+    private void UpdateVersionChips()
+    {
+        Highlight(VerKJV, _version == "KJV");
+        Highlight(VerNKJV, _version == "NKJV");
+        Highlight(VerNIV, _version == "NIV");
+        Highlight(VerESV, _version == "ESV");
+    }
+
+    private void Lookup_Click(object sender, RoutedEventArgs e) => Lookup();
+
+    private bool Lookup()
+    {
+        if (!ReferenceParser.TryParse(RefInput.Text, out var r, out var error) || r == null)
+        {
+            ShowScriptureError(error);
+            return false;
+        }
+        return LoadPassage(r);
+    }
+
+    private bool LoadPassage(BibleRef r)
+    {
+        var result = _bible.Get(_version, r, out var error);
+        if (result == null)
+        {
+            ShowScriptureError(error);
+            return false;
+        }
+
+        _lookedUp = result;
+        ScriptureHeader.Text = $"{result.Reference}  ({result.VersionCode})";
+        FillPreview(result);
+        RefInput.Text = result.Reference;     // shows how the reference was understood
+        return true;
+    }
+
+    private void ShowScriptureError(string message)
+    {
+        _lookedUp = null;
+        ScriptureHeader.Text = message;
+        ScripturePreview.Inlines.Clear();
+    }
+
+    private void FillPreview(ScriptureResult r)
+    {
+        ScripturePreview.Inlines.Clear();
+        bool numbered = r.Verses.Count > 1;
+        foreach (var v in r.Verses)
+        {
+            if (numbered)
+            {
+                ScripturePreview.Inlines.Add(new Run(v.Number + "\u00A0")
+                {
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    BaselineAlignment = BaselineAlignment.Superscript
+                });
+            }
+            ScripturePreview.Inlines.Add(new Run(v.Text + " "));
+        }
+    }
+
+    private void ShowOnScreen_Click(object sender, RoutedEventArgs e)
+    {
+        if (Lookup()) PutOnScreen(_lookedUp!);
+    }
+
+    private void PutOnScreen(ScriptureResult r)
+    {
+        _shown = r;
+        foreach (var o in Outputs()) o.ShowScripture(r);
+        ScriptureStatus.Text = $"Projector: showing {r.Reference} ({r.VersionCode})";
+    }
+
+    private void BackToTimer_Click(object sender, RoutedEventArgs e) => BackToTimer();
+
+    private void BackToTimer()
+    {
+        _shown = null;
+        foreach (var o in Outputs()) o.HideScripture();
+        ScriptureStatus.Text = "Projector: timer only";
+    }
+
+    private void RefInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        bool ok = Lookup();
+        if (ok && Keyboard.Modifiers == ModifierKeys.Control) PutOnScreen(_lookedUp!);
+    }
+
+    private void PrevVerse_Click(object sender, RoutedEventArgs e) => ShiftPassage(-1);
+    private void NextVerse_Click(object sender, RoutedEventArgs e) => ShiftPassage(1);
+
+    // Moves to the next/previous passage of the same length. If the old one is on the
+    // projector, the new one replaces it.
+    private void ShiftPassage(int direction)
+    {
+        var current = _lookedUp ?? _shown;
+        if (current == null) return;
+
+        var next = ReferenceParser.Shift(current, direction);
+        if (next == null) return;
+        if (!LoadPassage(next)) return;
+        if (_shown != null) PutOnScreen(_lookedUp!);
     }
 
     // ---------- Screen message ----------
@@ -344,6 +530,8 @@ public partial class MainWindow : Window
         var win = new OutputWindow();
         win.SetDisplay(TimeText.Text, _outBrush, TimeText.Opacity);
         win.SetMessage(_message);
+        win.SetClock(_clockText);
+        if (_shown != null) win.ShowScripture(_shown);
         win.ApplyAppearance(_settings.FontFamily, _settings.GetBackgroundBrush());
         win.Closed += (s, e) =>
         {

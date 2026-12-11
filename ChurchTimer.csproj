@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Resource Include="TimerControl.ico" />
+    <EmbeddedResource Include="Data\kjv.json" LogicalName="kjv.json" />
   </ItemGroup>
 
 </Project>

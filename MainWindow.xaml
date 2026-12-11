@@ -21,6 +21,8 @@
                 <TextBlock Text="Timer Control" Foreground="{DynamicResource Text}" FontSize="22"
                            FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
+            <TextBlock x:Name="ClockText" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextMuted}" FontSize="18" FontWeight="SemiBold"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <TextBlock Text="Theme" Foreground="{DynamicResource TextMuted}" FontSize="13"
                            VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -41,18 +43,28 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <!-- Sessions panel -->
+            <!-- Left panel: Sessions / Scripture tabs -->
             <Grid Grid.Column="0" Margin="0,0,20,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <TextBlock Text="SESSIONS" Foreground="{DynamicResource TextMuted}" FontSize="12"
-                           FontWeight="SemiBold" Margin="4,0,0,8"/>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <Button x:Name="TabSessions" Content="Sessions" Style="{StaticResource SmallButton}"
+                            MinWidth="120" Tag="Sessions" Click="Tab_Click"/>
+                    <Button x:Name="TabScripture" Content="Scripture" Style="{StaticResource SmallButton}"
+                            MinWidth="120" Tag="Scripture" Click="Tab_Click"/>
+                </StackPanel>
 
-                <ListBox x:Name="SessionList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+                <!-- Sessions tab -->
+                <Grid x:Name="SessionsPanel" Grid.Row="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                <ListBox x:Name="SessionList" Background="Transparent" BorderThickness="0"
                          HorizontalContentAlignment="Stretch"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.ItemContainerStyle>
@@ -104,13 +116,83 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <StackPanel Grid.Row="2" Margin="0,8,0,0">
-                    <StackPanel Orientation="Horizontal">
-                        <Button Content="Add session" Click="AddSession_Click"/>
-                        <Button Content="Next session" Style="{StaticResource PrimaryButton}" Click="Next_Click"/>
+                    <StackPanel Grid.Row="1" Margin="0,8,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Add session" Click="AddSession_Click"/>
+                            <Button Content="Next session" Style="{StaticResource PrimaryButton}" Click="Next_Click"/>
+                        </StackPanel>
+                        <Button Content="Screen settings" HorizontalAlignment="Left" Click="Settings_Click"/>
                     </StackPanel>
-                    <Button Content="Screen settings" HorizontalAlignment="Left" Click="Settings_Click"/>
-                </StackPanel>
+                </Grid>
+
+                <!-- Scripture tab -->
+                <Grid x:Name="ScripturePanel" Grid.Row="1" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Version -->
+                    <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                        <Button x:Name="VerKJV" Content="KJV" Tag="KJV" Style="{StaticResource SmallButton}"
+                                MinWidth="64" Click="Version_Click"/>
+                        <Button x:Name="VerNKJV" Content="NKJV" Tag="NKJV" Style="{StaticResource SmallButton}"
+                                MinWidth="64" Click="Version_Click"/>
+                        <Button x:Name="VerNIV" Content="NIV" Tag="NIV" Style="{StaticResource SmallButton}"
+                                MinWidth="64" Click="Version_Click"/>
+                        <Button x:Name="VerESV" Content="ESV" Tag="ESV" Style="{StaticResource SmallButton}"
+                                MinWidth="64" Click="Version_Click"/>
+                    </WrapPanel>
+
+                    <!-- Reference -->
+                    <Grid Grid.Row="1" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="RefInput" FontSize="16" KeyDown="RefInput_KeyDown"
+                                 ToolTip="For example John 3:16-18 or 1 Cor 13:4-7. Enter = look up. Ctrl+Enter = show on screen."/>
+                        <Button Grid.Column="1" Content="Look up" Click="Lookup_Click"/>
+                    </Grid>
+
+                    <StackPanel Grid.Row="2" Orientation="Horizontal">
+                        <Button Content="Show on screen" Style="{StaticResource PrimaryButton}"
+                                MinWidth="140" Click="ShowOnScreen_Click"/>
+                        <Button Content="Back to timer" Click="BackToTimer_Click"/>
+                    </StackPanel>
+
+                    <!-- Preview of what was looked up -->
+                    <Border Grid.Row="3" Background="{DynamicResource Surface}"
+                            BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                            CornerRadius="12" Padding="12" Margin="0,4,0,8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="ScriptureHeader" Text="Type a reference above"
+                                       Foreground="{DynamicResource Accent}" FontWeight="SemiBold"
+                                       FontSize="15" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                <TextBlock x:Name="ScripturePreview" Foreground="{DynamicResource Text}"
+                                           FontFamily="Georgia" FontSize="16" TextWrapping="Wrap"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Row="4">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Previous" Click="PrevVerse_Click"/>
+                            <Button Content="Next" Click="NextVerse_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ScriptureStatus" Text="Projector: timer only"
+                                   Foreground="{DynamicResource TextMuted}" FontSize="12"
+                                   Margin="4,2,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </Grid>
             </Grid>
 
             <!-- Timer card -->
@@ -175,7 +257,7 @@
 
                     <TextBlock Grid.Row="5" Foreground="{DynamicResource TextMuted}" FontSize="12"
                                HorizontalAlignment="Center" Margin="0,10,0,0"
-                               Text="Space = start/pause   |   N = next session   |   Up/Down = +1/-1 min"/>
+                               Text="Space = start/pause   |   N = next session   |   Up/Down = +1/-1 min   |   Esc = back to timer"/>
                 </Grid>
             </Border>
         </Grid>
