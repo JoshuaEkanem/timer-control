@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -43,16 +44,16 @@ public partial class OutputWindow : Window
     }
 
     // Scripture mode: the timer shrinks to a band at the top (and keeps counting),
-    // the passage fills the rest of the screen.
-    public void ShowScripture(ScriptureResult r)
+    // the passage fills the rest of the screen. A long passage is shown one screen at a time.
+    public void ShowScripture(ScriptureResult r, string reference, IReadOnlyList<VerseText> verses, string pageNote)
     {
-        RefText.Text = $"{r.Reference}  ({r.VersionCode})";
+        RefText.Text = $"{reference}  ({r.VersionCode})" + (pageNote.Length > 0 ? $"   |   {pageNote}" : "");
         NoticeText.Text = r.Notice;
         NoticeText.Visibility = string.IsNullOrWhiteSpace(r.Notice) ? Visibility.Collapsed : Visibility.Visible;
 
         ScriptureText.Inlines.Clear();
         bool numbered = r.Verses.Count > 1;
-        foreach (var v in r.Verses)
+        foreach (var v in verses)
         {
             if (numbered)
             {

@@ -236,6 +236,60 @@ public static class ReferenceParser
     }
 }
 
+// Long passages are split into screens so the text stays big enough to read from the back
+// of the room. Each screen holds whole verses, up to a budget of characters.
+public static class ScripturePaging
+{
+    // From "biggest text" (few verses per screen) to "most text per screen".
+    public static readonly int[] CharBudgets = { 240, 330, 440, 600, 800 };
+    public const int DefaultLevel = 1;
+
+    public static List<List<VerseText>> Paginate(IReadOnlyList<VerseText> verses, int budget)
+    {
+        var pages = new List<List<VerseText>>();
+        var current = new List<VerseText>();
+        int size = 0;
+
+        foreach (var v in verses)
+        {
+            int len = v.Text.Length + 4;                      // 4 = the verse number and a space
+            if (current.Count > 0 && size + len > budget)
+            {
+                pages.Add(current);
+                current = new List<VerseText>();
+                size = 0;
+            }
+            current.Add(v);
+            size += len;
+        }
+
+        if (current.Count > 0) pages.Add(current);
+        if (pages.Count == 0) pages.Add(new List<VerseText>());
+        return pages;
+    }
+
+    // "Romans 8:1-11" for one screen of a longer passage; the full reference otherwise.
+    public static string PageReference(ScriptureResult r, IReadOnlyList<VerseText> page, bool multiplePages)
+    {
+        if (!multiplePages || page.Count == 0) return r.Reference;
+
+        string name = BibleBooks.DisplayName(r.Book);
+        int first = page[0].Number;
+        int last = page[^1].Number;
+        return first == last
+            ? $"{name} {r.Chapter}:{first}"
+            : $"{name} {r.Chapter}:{first}\u2013{last}";
+    }
+
+    // The screen that contains this verse (used when the text size changes mid-passage).
+    public static int PageContaining(List<List<VerseText>> pages, int verseNumber)
+    {
+        for (int i = 0; i < pages.Count; i++)
+            if (pages[i].Any(v => v.Number >= verseNumber)) return i;
+        return Math.Max(0, pages.Count - 1);
+    }
+}
+
 public class KjvBookData
 {
     public string Name { get; set; } = "";

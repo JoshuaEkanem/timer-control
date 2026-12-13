@@ -105,6 +105,9 @@ public partial class MainWindow : Window
     private readonly FumsReporter _fums;
     private readonly BibleService _bible;
     private int _lookupSeq;
+    private int _sizeLevel = ScripturePaging.DefaultLevel;     // index into ScripturePaging.CharBudgets
+    private List<List<VerseText>> _pages = new();               // the screens of the passage on the projector
+    private int _pageIndex;
     private int _clockTicks;
     private string _version = "KJV";
     private ScriptureResult? _lookedUp;   // what is in the scripture preview panel
@@ -162,6 +165,16 @@ public partial class MainWindow : Window
 
         if (Keyboard.FocusedElement is TextBoxBase) return;      // typing in a text field
         if (Keyboard.Modifiers != ModifierKeys.None) return;
+
+        // While a passage is on the projector, Right/Page Down and Left/Page Up step through it.
+        if (e.Key is Key.Right or Key.Left or Key.PageDown or Key.PageUp)
+        {
+            if (_shown == null) return;
+            e.Handled = true;
+            if (!e.IsRepeat) _ = StepAsync(e.Key is Key.Right or Key.PageDown ? 1 : -1);
+            return;
+        }
+
         if (e.Key is not (Key.Space or Key.N or Key.Up or Key.Down)) return;
 
         e.Handled = true;          // stops a focused button from also reacting to Space
@@ -304,12 +317,61 @@ public partial class MainWindow : Window
         if (await LookupAsync()) PutOnScreen(_lookedUp!);
     }
 
-    private void PutOnScreen(ScriptureResult r)
+    private void PutOnScreen(ScriptureResult r, bool startAtEnd = false)
     {
         _shown = r;
-        foreach (var o in Outputs()) o.ShowScripture(r);
-        ScriptureStatus.Text = $"Projector: showing {r.Reference} ({r.VersionCode})";
+        _pages = ScripturePaging.Paginate(r.Verses, ScripturePaging.CharBudgets[_sizeLevel]);
+        ShowPage(startAtEnd ? _pages.Count - 1 : 0);
         _fums.Report(r.FumsToken);
+    }
+
+    private void ShowPage(int index)
+    {
+        if (_shown == null || _pages.Count == 0) return;
+        _pageIndex = Math.Clamp(index, 0, _pages.Count - 1);
+        foreach (var o in Outputs()) ShowCurrentPageOn(o);
+        UpdateScriptureStatus();
+    }
+
+    private void ShowCurrentPageOn(OutputWindow o)
+    {
+        if (_shown == null || _pages.Count == 0) return;
+        var page = _pages[Math.Clamp(_pageIndex, 0, _pages.Count - 1)];
+        bool multiple = _pages.Count > 1;
+        string reference = ScripturePaging.PageReference(_shown, page, multiple);
+        string note = multiple ? $"{_pageIndex + 1} of {_pages.Count}" : "";
+        o.ShowScripture(_shown, reference, page, note);
+    }
+
+    private void UpdateScriptureStatus()
+    {
+        if (_shown == null)
+        {
+            ScriptureStatus.Text = "Projector: timer only";
+            return;
+        }
+
+        string where = _pages.Count > 1 ? $", screen {_pageIndex + 1} of {_pages.Count}" : "";
+        ScriptureStatus.Text = $"Projector: {_shown.Reference} ({_shown.VersionCode}){where}. " +
+                               $"Text size {ScripturePaging.CharBudgets.Length - _sizeLevel} of {ScripturePaging.CharBudgets.Length}.";
+    }
+
+    private void BiggerText_Click(object sender, RoutedEventArgs e) => ChangeTextSize(-1);
+    private void SmallerText_Click(object sender, RoutedEventArgs e) => ChangeTextSize(1);
+
+    // Re-splits the passage on screen, staying near the verse that is showing now.
+    private void ChangeTextSize(int delta)
+    {
+        _sizeLevel = Math.Clamp(_sizeLevel + delta, 0, ScripturePaging.CharBudgets.Length - 1);
+        if (_shown == null)
+        {
+            UpdateScriptureStatus();
+            return;
+        }
+
+        int verse = _pages.Count > 0 && _pages[_pageIndex].Count > 0 ? _pages[_pageIndex][0].Number : 0;
+        _pages = ScripturePaging.Paginate(_shown.Verses, ScripturePaging.CharBudgets[_sizeLevel]);
+        ShowPage(ScripturePaging.PageContaining(_pages, verse));
     }
 
     private void BackToTimer_Click(object sender, RoutedEventArgs e) => BackToTimer();
@@ -318,7 +380,7 @@ public partial class MainWindow : Window
     {
         _shown = null;
         foreach (var o in Outputs()) o.HideScripture();
-        ScriptureStatus.Text = "Projector: timer only";
+        UpdateScriptureStatus();
     }
 
     private async void RefInput_KeyDown(object sender, KeyEventArgs e)
@@ -330,20 +392,34 @@ public partial class MainWindow : Window
         if (ok && ctrl) PutOnScreen(_lookedUp!);
     }
 
-    private async void PrevVerse_Click(object sender, RoutedEventArgs e) => await ShiftPassageAsync(-1);
-    private async void NextVerse_Click(object sender, RoutedEventArgs e) => await ShiftPassageAsync(1);
+    private async void PrevVerse_Click(object sender, RoutedEventArgs e) => await StepAsync(-1);
+    private async void NextVerse_Click(object sender, RoutedEventArgs e) => await StepAsync(1);
 
-    // Moves to the next/previous passage of the same length. If the old one is on the
-    // projector, the new one replaces it.
+    // On the projector: step through the screens of the passage first, then move on to the
+    // next (or previous) passage of the same length.
+    private async Task StepAsync(int direction)
+    {
+        if (_shown != null)
+        {
+            int target = _pageIndex + direction;
+            if (target >= 0 && target < _pages.Count)
+            {
+                ShowPage(target);
+                return;
+            }
+        }
+        await ShiftPassageAsync(direction);
+    }
+
     private async Task ShiftPassageAsync(int direction)
     {
-        var current = _lookedUp ?? _shown;
+        var current = _shown ?? _lookedUp;
         if (current == null) return;
 
         var next = ReferenceParser.Shift(current, direction);
         if (next == null) return;
         if (!await LoadPassageAsync(next)) return;
-        if (_shown != null) PutOnScreen(_lookedUp!);
+        if (_shown != null) PutOnScreen(_lookedUp!, startAtEnd: direction < 0);
     }
 
     private void Prepare_Click(object sender, RoutedEventArgs e)
@@ -566,7 +642,7 @@ public partial class MainWindow : Window
         win.SetDisplay(TimeText.Text, _outBrush, TimeText.Opacity);
         win.SetMessage(_message);
         win.SetClock(_clockText);
-        if (_shown != null) win.ShowScripture(_shown);
+        if (_shown != null) ShowCurrentPageOn(win);
         win.ApplyAppearance(_settings.FontFamily, _settings.GetBackgroundBrush());
         win.Closed += (s, e) =>
         {

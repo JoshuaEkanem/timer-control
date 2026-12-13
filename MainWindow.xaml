@@ -187,6 +187,10 @@
                         <WrapPanel>
                             <Button Content="Previous" Click="PrevVerse_Click"/>
                             <Button Content="Next" Click="NextVerse_Click"/>
+                            <Button Content="Bigger text" Click="BiggerText_Click"
+                                    ToolTip="Fewer verses per screen, larger text"/>
+                            <Button Content="Smaller text" Click="SmallerText_Click"
+                                    ToolTip="More verses per screen, smaller text"/>
                             <Button Content="Prepare" Click="Prepare_Click"
                                     ToolTip="Download passages ahead of time so they work without internet"/>
                             <Button Content="Keys &amp; About" Click="ScriptureSettings_Click"/>
