@@ -184,10 +184,13 @@
                     </Border>
 
                     <StackPanel Grid.Row="4">
-                        <StackPanel Orientation="Horizontal">
+                        <WrapPanel>
                             <Button Content="Previous" Click="PrevVerse_Click"/>
                             <Button Content="Next" Click="NextVerse_Click"/>
-                        </StackPanel>
+                            <Button Content="Prepare" Click="Prepare_Click"
+                                    ToolTip="Download passages ahead of time so they work without internet"/>
+                            <Button Content="Keys &amp; About" Click="ScriptureSettings_Click"/>
+                        </WrapPanel>
                         <TextBlock x:Name="ScriptureStatus" Text="Projector: timer only"
                                    Foreground="{DynamicResource TextMuted}" FontSize="12"
                                    Margin="4,2,0,0" TextWrapping="Wrap"/>

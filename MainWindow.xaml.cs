@@ -3,6 +3,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
+using System.Threading.Tasks;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -96,7 +98,14 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private string _clockText = "";
 
-    private readonly BibleService _bible = new();
+    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly AppKeys _keys = AppKeys.Load();
+    private readonly PassageCache _cache = new();
+    private readonly ApiBibleSource _api;
+    private readonly FumsReporter _fums;
+    private readonly BibleService _bible;
+    private int _lookupSeq;
+    private int _clockTicks;
     private string _version = "KJV";
     private ScriptureResult? _lookedUp;   // what is in the scripture preview panel
     private ScriptureResult? _shown;      // what is on the projector (null = timer only)
@@ -104,6 +113,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        _api = new ApiBibleSource(_http, _keys);
+        _fums = new FumsReporter(_http, _keys.DeviceId, AppPaths.Combine("fums-queue.json"));
+        _bible = new BibleService(_api, _cache);
+
         _timer.Tick += Timer_Tick;
         _flashTimer.Tick += FlashTick;
         _displayDebounce.Tick += (s, e) => { _displayDebounce.Stop(); RefreshOutput(); };
@@ -129,6 +143,7 @@ public partial class MainWindow : Window
         _clockTimer.Tick += (s, e) => UpdateClock();
         _clockTimer.Start();
         UpdateClock();
+        _ = _fums.FlushAsync();      // send usage reports that were waiting for a connection
 
         ShowTab("Sessions");
         UpdateVersionChips();
@@ -168,6 +183,7 @@ public partial class MainWindow : Window
         _clockText = DateTime.Now.ToString("h:mm tt", CultureInfo.InvariantCulture);
         ClockText.Text = _clockText;
         foreach (var o in Outputs()) o.SetClock(_clockText);
+        if (++_clockTicks % 120 == 0) _ = _fums.FlushAsync();
     }
 
     // ---------- Left panel tabs ----------
@@ -206,13 +222,13 @@ public partial class MainWindow : Window
 
     // ---------- Scripture ----------
 
-    private void Version_Click(object sender, RoutedEventArgs e)
+    private async void Version_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement fe || fe.Tag is not string v) return;
         _version = v;
         UpdateVersionChips();
         // Same passage in the new version. The projector is not changed until "Show on screen".
-        if (RefInput.Text.Trim().Length > 0) Lookup();
+        if (RefInput.Text.Trim().Length > 0) await LookupAsync();
     }
 
     private void UpdateVersionChips()
@@ -223,21 +239,26 @@ public partial class MainWindow : Window
         Highlight(VerESV, _version == "ESV");
     }
 
-    private void Lookup_Click(object sender, RoutedEventArgs e) => Lookup();
+    private async void Lookup_Click(object sender, RoutedEventArgs e) => await LookupAsync();
 
-    private bool Lookup()
+    private async Task<bool> LookupAsync()
     {
         if (!ReferenceParser.TryParse(RefInput.Text, out var r, out var error) || r == null)
         {
             ShowScriptureError(error);
             return false;
         }
-        return LoadPassage(r);
+        return await LoadPassageAsync(r);
     }
 
-    private bool LoadPassage(BibleRef r)
+    private async Task<bool> LoadPassageAsync(BibleRef r)
     {
-        var result = _bible.Get(_version, r, out var error);
+        int seq = ++_lookupSeq;
+        if (_version != "KJV") ScriptureHeader.Text = "Looking up...";
+
+        var (result, error) = await _bible.GetAsync(_version, r);
+        if (seq != _lookupSeq) return false;      // a newer lookup has started; ignore this one
+
         if (result == null)
         {
             ShowScriptureError(error);
@@ -248,6 +269,7 @@ public partial class MainWindow : Window
         ScriptureHeader.Text = $"{result.Reference}  ({result.VersionCode})";
         FillPreview(result);
         RefInput.Text = result.Reference;     // shows how the reference was understood
+        _fums.Report(result.FumsToken);
         return true;
     }
 
@@ -277,9 +299,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowOnScreen_Click(object sender, RoutedEventArgs e)
+    private async void ShowOnScreen_Click(object sender, RoutedEventArgs e)
     {
-        if (Lookup()) PutOnScreen(_lookedUp!);
+        if (await LookupAsync()) PutOnScreen(_lookedUp!);
     }
 
     private void PutOnScreen(ScriptureResult r)
@@ -287,6 +309,7 @@ public partial class MainWindow : Window
         _shown = r;
         foreach (var o in Outputs()) o.ShowScripture(r);
         ScriptureStatus.Text = $"Projector: showing {r.Reference} ({r.VersionCode})";
+        _fums.Report(r.FumsToken);
     }
 
     private void BackToTimer_Click(object sender, RoutedEventArgs e) => BackToTimer();
@@ -298,28 +321,40 @@ public partial class MainWindow : Window
         ScriptureStatus.Text = "Projector: timer only";
     }
 
-    private void RefInput_KeyDown(object sender, KeyEventArgs e)
+    private async void RefInput_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
-        bool ok = Lookup();
-        if (ok && Keyboard.Modifiers == ModifierKeys.Control) PutOnScreen(_lookedUp!);
+        bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        bool ok = await LookupAsync();
+        if (ok && ctrl) PutOnScreen(_lookedUp!);
     }
 
-    private void PrevVerse_Click(object sender, RoutedEventArgs e) => ShiftPassage(-1);
-    private void NextVerse_Click(object sender, RoutedEventArgs e) => ShiftPassage(1);
+    private async void PrevVerse_Click(object sender, RoutedEventArgs e) => await ShiftPassageAsync(-1);
+    private async void NextVerse_Click(object sender, RoutedEventArgs e) => await ShiftPassageAsync(1);
 
     // Moves to the next/previous passage of the same length. If the old one is on the
     // projector, the new one replaces it.
-    private void ShiftPassage(int direction)
+    private async Task ShiftPassageAsync(int direction)
     {
         var current = _lookedUp ?? _shown;
         if (current == null) return;
 
         var next = ReferenceParser.Shift(current, direction);
         if (next == null) return;
-        if (!LoadPassage(next)) return;
+        if (!await LoadPassageAsync(next)) return;
         if (_shown != null) PutOnScreen(_lookedUp!);
+    }
+
+    private void Prepare_Click(object sender, RoutedEventArgs e)
+    {
+        new PrepareWindow(_bible) { Owner = this }.ShowDialog();
+    }
+
+    private async void ScriptureSettings_Click(object sender, RoutedEventArgs e)
+    {
+        new ScriptureSettingsWindow(_keys, _api, _cache) { Owner = this }.ShowDialog();
+        await _fums.FlushAsync();
     }
 
     // ---------- Screen message ----------

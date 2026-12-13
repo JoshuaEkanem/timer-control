@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace ChurchTimer;
 
@@ -24,6 +25,10 @@ public class ScriptureResult
     public int LastVerse { get; init; }
     public int ChapterVerseCount { get; init; }
     public List<VerseText> Verses { get; init; } = new();
+
+    // Set for text that came from API.Bible: the token to report back when it is displayed.
+    public string FumsToken { get; init; } = "";
+    public DateTime FetchedUtc { get; init; }
 }
 
 public static class BibleBooks
@@ -320,19 +325,47 @@ public class KjvSource
     }
 }
 
-// One place to ask for a passage in any version. KJV is built in; the others are added
-// in the next step (they need a free key from the publisher's service).
+// One place to ask for a passage in any version. The KJV is built in and works offline.
+// NKJV and NIV come from API.Bible and are saved on this computer, so passages prepared
+// earlier work without internet. ESV is added in the next step.
 public class BibleService
 {
     public static readonly string[] Versions = { "KJV", "NKJV", "NIV", "ESV" };
 
     private readonly KjvSource _kjv = new();
+    private readonly ApiBibleSource _api;
+    private readonly PassageCache _cache;
 
-    public ScriptureResult? Get(string version, BibleRef r, out string error)
+    public BibleService(ApiBibleSource api, PassageCache cache)
     {
-        if (version == "KJV") return _kjv.Get(r, out error);
+        _api = api;
+        _cache = cache;
+    }
 
-        error = $"{version} isn't set up yet. It needs a free key from the publisher's service. KJV works now.";
-        return null;
+    public async Task<(ScriptureResult? Result, string Error)> GetAsync(string version, BibleRef r)
+    {
+        // Every version is checked against the KJV's chapters and verses first, so typos
+        // such as "John 99" are caught without using the internet.
+        var kjv = _kjv.Get(r, out var kjvError);
+        if (kjv == null) return (null, kjvError);
+        if (version == "KJV") return (kjv, "");
+
+        if (!ApiBibleSource.Handles(version))
+            return (null, $"{version} isn't set up yet. KJV, NKJV and NIV work now; ESV comes next.");
+
+        string key = PassageCache.Key(version, r);
+        var cached = _cache.TryGet(key);
+        if (cached != null && cached.Age < PassageCache.RefreshAfter) return (cached.Result, "");
+
+        var (live, error) = await _api.GetAsync(version, r, kjv.ChapterVerseCount);
+        if (live != null)
+        {
+            _cache.Put(key, live);
+            return (live, "");
+        }
+
+        // No connection (or a problem): an older saved copy is still fine for up to 30 days.
+        if (cached != null) return (cached.Result, "");
+        return (null, error);
     }
 }
