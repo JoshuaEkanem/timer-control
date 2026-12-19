@@ -1,11 +1,14 @@
 <Window x:Class="ChurchTimer.ScriptureSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Keys &amp; About" Width="560" Height="560"
+        Title="Keys &amp; About" Width="580" Height="700"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource Surface}">
     <Grid Margin="24">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -17,24 +20,34 @@
         <TextBlock Grid.Row="0" Text="API.Bible key (for NKJV and NIV)" Foreground="{DynamicResource Text}"
                    FontSize="16" FontWeight="SemiBold"/>
 
-        <TextBlock Grid.Row="1" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="13"
-                   Margin="0,4,0,8"
-                   Text="Paste your key once on this computer. It is stored in your user folder, not in the project, and is never shown again."/>
-
-        <PasswordBox x:Name="KeyBox" Grid.Row="2" FontSize="16" Padding="8,6"
+        <PasswordBox x:Name="KeyBox" Grid.Row="1" FontSize="16" Padding="8,6" Margin="0,6,0,0"
                      Background="{DynamicResource SurfaceAlt}" Foreground="{DynamicResource Text}"
                      BorderBrush="{DynamicResource Border}" CaretBrush="{DynamicResource Text}"/>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,10,0,0">
+        <TextBlock Grid.Row="2" Text="ESV key (from api.esv.org)" Foreground="{DynamicResource Text}"
+                   FontSize="16" FontWeight="SemiBold" Margin="0,16,0,0"/>
+
+        <PasswordBox x:Name="EsvKeyBox" Grid.Row="3" FontSize="16" Padding="8,6" Margin="0,6,0,0"
+                     Background="{DynamicResource SurfaceAlt}" Foreground="{DynamicResource Text}"
+                     BorderBrush="{DynamicResource Border}" CaretBrush="{DynamicResource Text}"/>
+
+        <TextBlock Grid.Row="4" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                   Margin="0,8,0,0"
+                   Text="Paste a key once on this computer. Keys are stored in your user folder, not in the project, and are never shown again. Leave a box empty to keep the key you already saved."/>
+
+        <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,10,0,0">
             <Button x:Name="SaveButton" Content="Save and check" Style="{StaticResource PrimaryButton}"
                     MinWidth="150" Click="SaveTest_Click"/>
             <Button Content="Close" IsCancel="True"/>
         </StackPanel>
 
-        <TextBlock x:Name="KeyStatus" Grid.Row="4" TextWrapping="Wrap" Foreground="{DynamicResource Accent}"
-                   FontSize="13" Margin="4,6,0,12"/>
+        <TextBlock x:Name="KeyStatus" Grid.Row="6" TextWrapping="Wrap" Foreground="{DynamicResource Accent}"
+                   FontSize="13" Margin="4,6,0,0"/>
 
-        <Border Grid.Row="5" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Border}"
+        <TextBlock Grid.Row="7" Text="About and copyright" Foreground="{DynamicResource Text}"
+                   FontSize="16" FontWeight="SemiBold" Margin="0,16,0,8"/>
+
+        <Border Grid.Row="8" Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Border}"
                 BorderThickness="1" CornerRadius="10" Padding="12">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <TextBlock x:Name="AboutText" TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}"

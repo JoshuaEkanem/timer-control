@@ -102,12 +102,15 @@ public partial class MainWindow : Window
     private readonly AppKeys _keys = AppKeys.Load();
     private readonly PassageCache _cache = new();
     private readonly ApiBibleSource _api;
+    private readonly EsvSource _esv;
     private readonly FumsReporter _fums;
     private readonly BibleService _bible;
     private int _lookupSeq;
     private int _sizeLevel = ScripturePaging.DefaultLevel;     // index into ScripturePaging.CharBudgets
     private List<List<VerseText>> _pages = new();               // the screens of the passage on the projector
     private int _pageIndex;
+    private BibleRef? _lookedUpRef;          // the reference behind what is in the preview
+    private BibleRef? _shownRef;             // the reference behind what is on the projector
     private int _clockTicks;
     private string _version = "KJV";
     private ScriptureResult? _lookedUp;   // what is in the scripture preview panel
@@ -119,7 +122,8 @@ public partial class MainWindow : Window
 
         _api = new ApiBibleSource(_http, _keys);
         _fums = new FumsReporter(_http, _keys.DeviceId, AppPaths.Combine("fums-queue.json"));
-        _bible = new BibleService(_api, _cache);
+        _esv = new EsvSource(_http, _keys);
+        _bible = new BibleService(_api, _esv, _cache);
 
         _timer.Tick += Timer_Tick;
         _flashTimer.Tick += FlashTick;
@@ -166,6 +170,20 @@ public partial class MainWindow : Window
         if (Keyboard.FocusedElement is TextBoxBase) return;      // typing in a text field
         if (Keyboard.Modifiers != ModifierKeys.None) return;
 
+        // 1, 2, 3, 4 pick KJV, NKJV, NIV, ESV (when the Scripture tab is open or a passage is showing).
+        bool digit = e.Key >= Key.D1 && e.Key <= Key.D4;
+        bool pad = e.Key >= Key.NumPad1 && e.Key <= Key.NumPad4;
+        if ((digit || pad) && (_shown != null || ScripturePanel.IsVisible))
+        {
+            e.Handled = true;
+            if (!e.IsRepeat)
+            {
+                int n = digit ? e.Key - Key.D1 : e.Key - Key.NumPad1;
+                _ = SelectVersionAsync(BibleService.Versions[n]);
+            }
+            return;
+        }
+
         // While a passage is on the projector, Right/Page Down and Left/Page Up step through it.
         if (e.Key is Key.Right or Key.Left or Key.PageDown or Key.PageUp)
         {
@@ -193,7 +211,7 @@ public partial class MainWindow : Window
 
     private void UpdateClock()
     {
-        _clockText = DateTime.Now.ToString("h:mm tt", CultureInfo.InvariantCulture);
+        _clockText = DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture);
         ClockText.Text = _clockText;
         foreach (var o in Outputs()) o.SetClock(_clockText);
         if (++_clockTicks % 120 == 0) _ = _fums.FlushAsync();
@@ -237,10 +255,40 @@ public partial class MainWindow : Window
 
     private async void Version_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement fe || fe.Tag is not string v) return;
+        if (sender is FrameworkElement fe && fe.Tag is string v) await SelectVersionAsync(v);
+    }
+
+    // Switches version. If a passage is on the projector, the same passage appears in the new
+    // version right away, at the same place. If the new version can't be loaded (no key, no
+    // connection and not prepared), the projector is left alone and the chips go back.
+    private async Task SelectVersionAsync(string v)
+    {
+        string previous = _version;
         _version = v;
         UpdateVersionChips();
-        // Same passage in the new version. The projector is not changed until "Show on screen".
+
+        if (_shown != null && _shownRef != null)
+        {
+            if (_shown.VersionCode == v) return;      // that version is already on screen
+
+            int verse = _pages.Count > 0 && _pageIndex < _pages.Count && _pages[_pageIndex].Count > 0
+                ? _pages[_pageIndex][0].Number
+                : 0;
+
+            bool ok = await LoadPassageAsync(_shownRef);
+            if (ok && _shown != null)
+            {
+                PutOnScreen(_lookedUp!, startVerse: verse);
+            }
+            else if (!ok && _version == v)
+            {
+                _version = _shown?.VersionCode ?? previous;   // the screen still shows the old version
+                UpdateVersionChips();
+            }
+            return;
+        }
+
+        // Nothing on the projector: just refresh the preview in the new version.
         if (RefInput.Text.Trim().Length > 0) await LookupAsync();
     }
 
@@ -279,6 +327,7 @@ public partial class MainWindow : Window
         }
 
         _lookedUp = result;
+        _lookedUpRef = r;
         ScriptureHeader.Text = $"{result.Reference}  ({result.VersionCode})";
         FillPreview(result);
         RefInput.Text = result.Reference;     // shows how the reference was understood
@@ -317,11 +366,15 @@ public partial class MainWindow : Window
         if (await LookupAsync()) PutOnScreen(_lookedUp!);
     }
 
-    private void PutOnScreen(ScriptureResult r, bool startAtEnd = false)
+    private void PutOnScreen(ScriptureResult r, bool startAtEnd = false, int startVerse = 0)
     {
         _shown = r;
+        _shownRef = _lookedUpRef;
         _pages = ScripturePaging.Paginate(r.Verses, ScripturePaging.CharBudgets[_sizeLevel]);
-        ShowPage(startAtEnd ? _pages.Count - 1 : 0);
+        int index = startVerse > 0 ? ScripturePaging.PageContaining(_pages, startVerse)
+                  : startAtEnd ? _pages.Count - 1
+                  : 0;
+        ShowPage(index);
         _fums.Report(r.FumsToken);
     }
 
@@ -333,14 +386,14 @@ public partial class MainWindow : Window
         UpdateScriptureStatus();
     }
 
-    private void ShowCurrentPageOn(OutputWindow o)
+    private void ShowCurrentPageOn(OutputWindow o, bool animate = true)
     {
         if (_shown == null || _pages.Count == 0) return;
         var page = _pages[Math.Clamp(_pageIndex, 0, _pages.Count - 1)];
         bool multiple = _pages.Count > 1;
         string reference = ScripturePaging.PageReference(_shown, page, multiple);
         string note = multiple ? $"{_pageIndex + 1} of {_pages.Count}" : "";
-        o.ShowScripture(_shown, reference, page, note);
+        o.ShowScripture(_shown, reference, page, note, animate);
     }
 
     private void UpdateScriptureStatus()
@@ -379,6 +432,7 @@ public partial class MainWindow : Window
     private void BackToTimer()
     {
         _shown = null;
+        _shownRef = null;
         foreach (var o in Outputs()) o.HideScripture();
         UpdateScriptureStatus();
     }
@@ -429,7 +483,7 @@ public partial class MainWindow : Window
 
     private async void ScriptureSettings_Click(object sender, RoutedEventArgs e)
     {
-        new ScriptureSettingsWindow(_keys, _api, _cache) { Owner = this }.ShowDialog();
+        new ScriptureSettingsWindow(_keys, _api, _esv, _cache) { Owner = this }.ShowDialog();
         await _fums.FlushAsync();
     }
 
@@ -642,7 +696,7 @@ public partial class MainWindow : Window
         win.SetDisplay(TimeText.Text, _outBrush, TimeText.Opacity);
         win.SetMessage(_message);
         win.SetClock(_clockText);
-        if (_shown != null) ShowCurrentPageOn(win);
+        if (_shown != null) ShowCurrentPageOn(win, animate: false);
         win.ApplyAppearance(_settings.FontFamily, _settings.GetBackgroundBrush());
         win.Closed += (s, e) =>
         {

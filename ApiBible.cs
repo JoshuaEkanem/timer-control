@@ -25,6 +25,7 @@ public static class AppPaths
 public class AppKeys
 {
     public string ApiBibleKey { get; set; } = "";
+    public string EsvKey { get; set; } = "";
     public Dictionary<string, string> BibleIds { get; set; } = new();
     public string DeviceId { get; set; } = "";
 
@@ -135,8 +136,9 @@ public class PassageCache
         lock (_lock)
         {
             _data.Entries[key] = new CacheEntry { FetchedUtc = DateTime.UtcNow, Result = result };
-            if (!string.IsNullOrWhiteSpace(result.Notice))
-                _data.Notices[result.VersionCode] = result.Notice;
+            string notice = !string.IsNullOrWhiteSpace(result.FullNotice) ? result.FullNotice : result.Notice;
+            if (!string.IsNullOrWhiteSpace(notice))
+                _data.Notices[result.VersionCode] = notice;
 
             while (_data.Entries.Count > MaxEntries)
             {
@@ -144,6 +146,56 @@ public class PassageCache
                 _data.Entries.Remove(oldest);
             }
             Save();
+        }
+    }
+
+    // Some publishers limit how much text may be kept. Keeps the newest saved passages of this
+    // version within: maxTotalVerses overall, and no more than half of any one book.
+    public void EnforceLimit(string version, int maxTotalVerses, Func<int, int> bookVerseCount)
+    {
+        lock (_lock)
+        {
+            string prefix = version + "|";
+            var mine = _data.Entries
+                .Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .OrderByDescending(kv => kv.Value.FetchedUtc)
+                .ToList();
+
+            int total = 0;
+            var perBook = new Dictionary<int, int>();
+            bool changed = false;
+
+            foreach (var kv in mine)
+            {
+                int n = kv.Value.Result.Verses.Count;
+                int book = kv.Value.Result.Book;
+                int bookTotal = perBook.GetValueOrDefault(book);
+                int halfBook = bookVerseCount(book) / 2;
+
+                if (total + n > maxTotalVerses || bookTotal + n > halfBook)
+                {
+                    _data.Entries.Remove(kv.Key);
+                    changed = true;
+                    continue;
+                }
+
+                total += n;
+                perBook[book] = bookTotal + n;
+            }
+
+            if (changed) Save();
+        }
+    }
+
+    // How many verses of this version are currently saved.
+    public int SavedVerses(string version)
+    {
+        lock (_lock)
+        {
+            string prefix = version + "|";
+            return _data.Entries
+                .Where(kv => kv.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .Sum(kv => kv.Value.Result.Verses.Count);
         }
     }
 

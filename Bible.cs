@@ -19,6 +19,7 @@ public class ScriptureResult
     public string VersionCode { get; init; } = "";
     public string VersionName { get; init; } = "";
     public string Notice { get; init; } = "";
+    public string FullNotice { get; init; } = "";      // longer notice for the About page, when there is one
     public int Book { get; init; }
     public int Chapter { get; init; }
     public int FirstVerse { get; init; }
@@ -310,6 +311,20 @@ public class KjvSource
         return JsonSerializer.Deserialize<List<KjvBookData>>(stream, options) ?? new();
     }
 
+    // Verses in a whole book (used for publishers' "no more than half a book" rules).
+    public int BookVerseCount(int book)
+    {
+        try
+        {
+            var books = _books.Value;
+            return book >= 0 && book < books.Count ? books[book].Chapters.Sum(c => c.Count) : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     public ScriptureResult? Get(BibleRef r, out string error)
     {
         error = "";
@@ -380,21 +395,27 @@ public class KjvSource
 }
 
 // One place to ask for a passage in any version. The KJV is built in and works offline.
-// NKJV and NIV come from API.Bible and are saved on this computer, so passages prepared
-// earlier work without internet. ESV is added in the next step.
+// NKJV and NIV come from API.Bible and the ESV from Crossway; all three are saved on this
+// computer, so passages looked up or prepared earlier work without internet.
 public class BibleService
 {
     public static readonly string[] Versions = { "KJV", "NKJV", "NIV", "ESV" };
 
     private readonly KjvSource _kjv = new();
     private readonly ApiBibleSource _api;
+    private readonly EsvSource _esv;
     private readonly PassageCache _cache;
 
-    public BibleService(ApiBibleSource api, PassageCache cache)
+    public BibleService(ApiBibleSource api, EsvSource esv, PassageCache cache)
     {
         _api = api;
+        _esv = esv;
         _cache = cache;
     }
+
+    // True when this passage is kept on the computer (ESV keeps only a small amount).
+    public bool IsSaved(string version, BibleRef r) =>
+        _cache.TryGet(PassageCache.Key(version, r)) != null;
 
     public async Task<(ScriptureResult? Result, string Error)> GetAsync(string version, BibleRef r)
     {
@@ -404,17 +425,22 @@ public class BibleService
         if (kjv == null) return (null, kjvError);
         if (version == "KJV") return (kjv, "");
 
-        if (!ApiBibleSource.Handles(version))
-            return (null, $"{version} isn't set up yet. KJV, NKJV and NIV work now; ESV comes next.");
+        bool isEsv = version == "ESV";
+        if (!isEsv && !ApiBibleSource.Handles(version))
+            return (null, $"{version} isn't available.");
 
         string key = PassageCache.Key(version, r);
         var cached = _cache.TryGet(key);
         if (cached != null && cached.Age < PassageCache.RefreshAfter) return (cached.Result, "");
 
-        var (live, error) = await _api.GetAsync(version, r, kjv.ChapterVerseCount);
+        var (live, error) = isEsv
+            ? await _esv.GetAsync(r, kjv.ChapterVerseCount)
+            : await _api.GetAsync(version, r, kjv.ChapterVerseCount);
+
         if (live != null)
         {
             _cache.Put(key, live);
+            if (isEsv) _cache.EnforceLimit("ESV", EsvSource.MaxStoredVerses, _kjv.BookVerseCount);
             return (live, "");
         }
 

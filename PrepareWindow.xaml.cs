@@ -25,6 +25,7 @@ public partial class PrepareWindow : Window
         var versions = new List<string>();
         if (NkjvBox.IsChecked == true) versions.Add("NKJV");
         if (NivBox.IsChecked == true) versions.Add("NIV");
+        if (EsvBox.IsChecked == true) versions.Add("ESV");
         if (versions.Count == 0)
         {
             Log("Tick at least one version.");
@@ -44,7 +45,7 @@ public partial class PrepareWindow : Window
         DownloadButton.IsEnabled = false;
         LogBox.Clear();
 
-        int saved = 0, failed = 0;
+        int saved = 0, failed = 0, notKept = 0;
         foreach (string line in lines)
         {
             if (!ReferenceParser.TryParse(line, out var r, out var parseError) || r == null)
@@ -57,21 +58,28 @@ public partial class PrepareWindow : Window
             foreach (string version in versions)
             {
                 var (result, error) = await _bible.GetAsync(version, r);
-                if (result != null)
+                if (result == null)
+                {
+                    Log($"FAILED  {line} ({version}): {error}");
+                    failed++;
+                }
+                else if (_bible.IsSaved(version, r))
                 {
                     Log($"OK      {result.Reference} ({version})");
                     saved++;
                 }
                 else
                 {
-                    Log($"FAILED  {line} ({version}): {error}");
-                    failed++;
+                    // ESV only allows a small amount of text to be kept on the computer.
+                    Log($"LIVE    {result.Reference} ({version}): shown fine, but not kept for offline use " +
+                        "(ESV allows at most 500 verses, and no more than half of a book)");
+                    notKept++;
                 }
             }
         }
 
         Log("");
-        Log($"Done. {saved} saved, {failed} failed.");
+        Log($"Done. {saved} saved for offline use, {notKept} not kept, {failed} failed.");
         if (saved > 0)
             Log("Saved passages work without internet. Prepare them again within 14 days to keep them current.");
 

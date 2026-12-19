@@ -138,12 +138,16 @@
                     <!-- Version -->
                     <WrapPanel Grid.Row="0" Margin="0,0,0,8">
                         <Button x:Name="VerKJV" Content="KJV" Tag="KJV" Style="{StaticResource SmallButton}"
+                                ToolTip="KJV  (press 1)"
                                 MinWidth="64" Click="Version_Click"/>
                         <Button x:Name="VerNKJV" Content="NKJV" Tag="NKJV" Style="{StaticResource SmallButton}"
+                                ToolTip="NKJV  (press 2)"
                                 MinWidth="64" Click="Version_Click"/>
                         <Button x:Name="VerNIV" Content="NIV" Tag="NIV" Style="{StaticResource SmallButton}"
+                                ToolTip="NIV  (press 3)"
                                 MinWidth="64" Click="Version_Click"/>
                         <Button x:Name="VerESV" Content="ESV" Tag="ESV" Style="{StaticResource SmallButton}"
+                                ToolTip="ESV  (press 4)"
                                 MinWidth="64" Click="Version_Click"/>
                     </WrapPanel>
 
